@@ -18,11 +18,11 @@
   const KEY = 'hasib_almuadalat_v1';
   const DEFAULT = () => ({
     subjects: [
-      { id: 1, name: '', score: '', max: 100, weight: 1 },
-      { id: 2, name: '', score: '', max: 100, weight: 1 },
-      { id: 3, name: '', score: '', max: 100, weight: 1 }
+      { id: 1, name: '', score: '', max: 100, fail: '' },
+      { id: 2, name: '', score: '', max: 100, fail: '' },
+      { id: 3, name: '', score: '', max: 100, fail: '' }
     ],
-    settings: { threshold: 70, method: 'total' },
+    settings: { threshold: 70, failPct: 50 },
     account: null,          // {name, email, hash}
     session: 'guest',       // guest | user
     sessions: [],           // حصص الدراسة
@@ -34,7 +34,7 @@
 
   let S;
   try { S = Object.assign(DEFAULT(), JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (e) { S = DEFAULT(); }
-  S.settings = Object.assign({ threshold: 70, method: 'total' }, S.settings);
+  S.settings = Object.assign({ threshold: 70, failPct: 50 }, S.settings);
   S.pomo = Object.assign({ work: 25, rest: 5, doneToday: 0, day: '' }, S.pomo);
   S.results = Object.assign({ date: '', dayBefore: true, onTime: true }, S.results);
 
@@ -169,19 +169,22 @@
     if (sc == null || mx == null || mx <= 0) return null;
     return (sc / mx) * 100;
   }
-  const subjW = (s) => { const w = num(s.weight); return w != null && w > 0 ? w : 1; };
+  // حد الكسر: العلامة الدنيا للنجاح. إذا ما انكتب بتنحسب نسبة افتراضية من العظمى
+  const failDefault = (s) => { const mx = num(s.max); return mx != null && mx > 0 ? (mx * (S.settings.failPct || 50)) / 100 : null; };
+  const failScore = (s) => { const f = num(s.fail); return f != null ? f : failDefault(s); };
+  const isFail = (s) => { const sc = num(s.score), f = failScore(s); return sc != null && f != null && sc < f; };
   const subjName = (s, i) => (s.name && s.name.trim()) || 'مادة ' + (i + 1);
 
   function compute() {
-    let sc = 0, mx = 0, wp = 0, ws = 0, done = 0;
+    let sc = 0, mx = 0, done = 0, fails = 0;
     S.subjects.forEach((s) => {
       const p = subjPct(s);
       if (p == null) return;
-      done++; sc += num(s.score); mx += num(s.max); wp += p * subjW(s); ws += subjW(s);
+      done++; sc += num(s.score); mx += num(s.max);
+      if (isFail(s)) fails++;
     });
     const total = mx > 0 ? (sc / mx) * 100 : null;
-    const weighted = ws > 0 ? wp / ws : null;
-    return { sc, mx, total, weighted, done, main: S.settings.method === 'weighted' ? weighted : total };
+    return { sc, mx, total, done, fails, main: total };
   }
 
   // العلامة المطلوبة للمواد المتبقية (اللي ما انكتب لها علامة) لتحقيق معدل هدف
@@ -193,18 +196,10 @@
       (subjPct(s) == null ? rem : doneS).push({ s, i, mx });
     });
     if (!rem.length) return { kind: 'norem' };
-    let need;
-    if (S.settings.method === 'weighted') {
-      const allW = rem.concat(doneS).reduce((a, x) => a + subjW(x.s), 0);
-      const doneWP = doneS.reduce((a, x) => a + subjPct(x.s) * subjW(x.s), 0);
-      const remW = rem.reduce((a, x) => a + subjW(x.s), 0);
-      need = (target * allW - doneWP) / remW;
-    } else {
-      const allMx = rem.concat(doneS).reduce((a, x) => a + x.mx, 0);
-      const doneSc = doneS.reduce((a, x) => a + num(x.s.score), 0);
-      const remMx = rem.reduce((a, x) => a + x.mx, 0);
-      need = ((target * allMx / 100 - doneSc) / remMx) * 100;
-    }
+    const allMx = rem.concat(doneS).reduce((a, x) => a + x.mx, 0);
+    const doneSc = doneS.reduce((a, x) => a + num(x.s.score), 0);
+    const remMx = rem.reduce((a, x) => a + x.mx, 0);
+    const need = ((target * allMx / 100 - doneSc) / remMx) * 100;
     return { kind: 'ok', need, rem };
   }
 
@@ -256,7 +251,7 @@
         <div id="targetOut" class="mt"></div>
       </div>`;
     drawSubjects();
-    $('#addSubj').onclick = () => { S.subjects.push({ id: newId(), name: '', score: '', max: 100, weight: 1 }); save(); drawSubjects(); setTimeout(() => $('#view').scrollTo({ top: 99999, behavior: 'smooth' }), 50); };
+    $('#addSubj').onclick = () => { S.subjects.push({ id: newId(), name: '', score: '', max: 100, fail: '' }); save(); drawSubjects(); setTimeout(() => $('#view').scrollTo({ top: 99999, behavior: 'smooth' }), 50); };
     $('#clearScores').onclick = () => { S.subjects.forEach((s) => (s.score = '')); save(); drawSubjects(); };
     $('#targetIn').addEventListener('input', updateTarget);
     updateAll();
@@ -273,10 +268,10 @@
         <div class="fields">
           <div><label>العلامة</label><input type="number" inputmode="decimal" class="f-score" value="${esc(s.score)}" placeholder="0"></div>
           <div><label>العظمى</label><input type="number" inputmode="decimal" class="f-max" value="${esc(s.max)}" placeholder="100"></div>
-          <div><label>الوزن</label><input type="number" inputmode="decimal" class="f-weight" value="${esc(s.weight)}" placeholder="1"></div>
+          <div><label>حد الكسر</label><input type="number" inputmode="decimal" class="f-fail" value="${esc(s.fail)}" placeholder="50"></div>
         </div>
         <div class="pct-line"><b class="p-val">-</b><span class="tag none p-tag">-</span></div>
-        <div class="bar"><i class="p-bar"></i></div>
+        <div class="barwrap"><div class="bar"><i class="p-bar"></i></div><u class="mark"></u></div>
       </div>`).join('') || '<div class="empty">ما في مواد. اضغط "إضافة مادة".</div>';
 
     $$('.subj', box).forEach((el) => {
@@ -284,7 +279,7 @@
       el.querySelector('.f-name').addEventListener('input', (e) => { s.name = e.target.value; save(); updateAll(); });
       el.querySelector('.f-score').addEventListener('input', (e) => { s.score = e.target.value; save(); updateAll(); });
       el.querySelector('.f-max').addEventListener('input', (e) => { s.max = e.target.value; save(); updateAll(); });
-      el.querySelector('.f-weight').addEventListener('input', (e) => { s.weight = e.target.value; save(); updateAll(); });
+      el.querySelector('.f-fail').addEventListener('input', (e) => { s.fail = e.target.value; save(); updateAll(); });
       el.querySelector('.del').addEventListener('click', () => {
         S.subjects = S.subjects.filter((x) => x.id !== s.id); save(); drawSubjects(); updateAll();
       });
@@ -297,12 +292,17 @@
     // كل مادة
     $$('.subj').forEach((el) => {
       const s = S.subjects.find((x) => x.id === +el.dataset.id); if (!s) return;
-      const p = subjPct(s), g = gradeLabel(p);
+      const p = subjPct(s), g = gradeLabel(p), fail = isFail(s);
       el.querySelector('.p-val').textContent = p == null ? '-' : fmt(p) + '%';
       const tag = el.querySelector('.p-tag');
       const over = p != null && p > 100;
-      tag.className = 'tag p-tag ' + (over ? 'bad' : g.c);
-      tag.textContent = over ? 'العلامة أكبر من العظمى' : g.t;
+      tag.className = 'tag p-tag ' + (over || fail ? 'bad' : g.c);
+      tag.textContent = over ? 'العلامة أكبر من العظمى' : fail ? 'تحت حد الكسر' : g.t;
+      // خانة حد الكسر بتعرض القيمة الافتراضية، والخط الأبيض على الشريط بيبيّن مكان الحد
+      const fd = failDefault(s), fs = failScore(s), mxv = num(s.max);
+      el.querySelector('.f-fail').placeholder = fd == null ? '-' : fmt(fd, 1);
+      const mark = el.querySelector('.mark');
+      if (fs != null && mxv > 0) { mark.style.display = 'block'; mark.style.right = Math.min(100, Math.max(0, (fs / mxv) * 100)) + '%'; } else mark.style.display = 'none';
       const bar = el.querySelector('.p-bar');
       bar.style.width = p == null ? '0%' : Math.min(100, Math.max(0, p)) + '%';
       bar.style.background = p == null ? 'var(--good)' : barColor(p);
@@ -311,23 +311,23 @@
     // الملخص
     const c = compute(), g = gradeLabel(c.main);
     $('#hero').innerHTML = `
-      <div class="muted">${S.settings.method === 'weighted' ? 'المعدل المرجّح' : 'النسبة الكلية'}</div>
+      <div class="muted">النسبة الكلية</div>
       <div class="big">${c.main == null ? '--' : fmt(c.main) + '%'}</div>
       <span class="grade">${g.t}</span>
       <div class="stats">
         <div><b>${c.done ? fmt(c.sc, 2) + ' / ' + fmt(c.mx, 2) : '-'}</b><span>المجموع</span></div>
-        <div><b>${c.total == null ? '-' : fmt(c.total) + '%'}</b><span>نسبة المجموع</span></div>
-        <div><b>${c.weighted == null ? '-' : fmt(c.weighted) + '%'}</b><span>معدل مرجّح</span></div>
+        <div><b>${c.done} / ${S.subjects.length}</b><span>المواد المُدخلة</span></div>
+        <div><b style="color:${c.fails ? 'var(--bad)' : 'inherit'}">${c.done ? c.fails : '-'}</b><span>تحت حد الكسر</span></div>
       </div>`;
 
     // مواد تحتاج تركيز
     const th = S.settings.threshold;
-    const weak = S.subjects.map((s, i) => ({ n: subjName(s, i), p: subjPct(s) })).filter((x) => x.p != null && x.p < th).sort((a, b) => a.p - b.p);
+    const weak = S.subjects.map((s, i) => ({ n: subjName(s, i), p: subjPct(s), fail: isFail(s) })).filter((x) => x.p != null && (x.fail || x.p < th)).sort((a, b) => (b.fail - a.fail) || (a.p - b.p));
     $('#focusCard').innerHTML = `<h2>مواد تحتاج تركيز</h2>` + (c.done === 0
       ? '<div class="muted">اكتب علامات موادك لتظهر هون المواد الأضعف.</div>'
       : weak.length
-        ? `<div class="muted" style="margin-bottom:10px">أقل من ${th}% (تقدر تغيّر الحد من الإعدادات)</div><div class="chips">${weak.map((w) => `<span class="chip focus">${esc(w.n)} · ${fmt(w.p)}%</span>`).join('')}</div>`
-        : `<div class="muted">ممتاز! كل موادك فوق ${th}%.</div>`);
+        ? `<div class="muted" style="margin-bottom:10px">تحت حد الكسر أو أقل من ${th}% (تقدر تغيّر الحد من الإعدادات)</div><div class="chips">${weak.map((w) => `<span class="chip focus${w.fail ? ' fail' : ''}">${esc(w.n)} · ${fmt(w.p)}%${w.fail ? ' · تحت حد الكسر' : ''}</span>`).join('')}</div>`
+        : `<div class="muted">ممتاز! كل موادك فوق ${th}% وفوق حد الكسر.</div>`);
     updateTarget();
   }
 
@@ -610,12 +610,10 @@
     v.innerHTML = `
       ${accountCard()}
       <div class="card">
-        <h2>المعدل</h2>
-        <label class="lbl" style="margin-top:0">طريقة المعدل الرئيسية</label>
-        <select id="method">
-          <option value="total" ${S.settings.method === 'total' ? 'selected' : ''}>مجموع العلامات ÷ مجموع العظمى</option>
-          <option value="weighted" ${S.settings.method === 'weighted' ? 'selected' : ''}>معدل مرجّح بالوزن</option>
-        </select>
+        <h2>حد الكسر والتركيز</h2>
+        <label class="lbl" style="margin-top:0">حد الكسر الافتراضي: <b id="fpVal">${S.settings.failPct}%</b> من العظمى</label>
+        <input type="range" class="range" id="fp" min="30" max="70" step="5" value="${S.settings.failPct}">
+        <div class="muted">أي مادة علامتها تحت هالحد بتنعلّم "تحت حد الكسر". بتقدر تحدد حد مختلف لكل مادة من خانة "حد الكسر" بالحاسبة.</div>
         <label class="lbl">حد المادة اللي بتحتاج تركيز: <b id="thVal">${S.settings.threshold}%</b></label>
         <input type="range" class="range" id="th" min="50" max="95" step="5" value="${S.settings.threshold}">
         <div class="muted mt">التقدير: 90+ ممتاز · 80+ جيد جداً · 70+ جيد · 60+ مقبول · أقل من 60 ضعيف.</div>
@@ -632,7 +630,7 @@
       </div>
       <div class="footer">حاسب المعدلات · الإصدار 1.0<br>Horizon Myth Studio</div>`;
 
-    $('#method').onchange = (e) => { S.settings.method = e.target.value; save(); toast('تم الحفظ'); };
+    $('#fp').oninput = (e) => { S.settings.failPct = +e.target.value; $('#fpVal').textContent = e.target.value + '%'; save(); };
     $('#th').oninput = (e) => { S.settings.threshold = +e.target.value; $('#thVal').textContent = e.target.value + '%'; save(); };
     $('#permBtn').onclick = async () => { const ok = await needNotif(); if (ok) toast('الإشعارات مفعّلة'); };
     $('#testBtn').onclick = async () => {

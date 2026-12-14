@@ -691,7 +691,10 @@
     setupChannel().then(rescheduleAll);
   }
   let ready = false;
-  setTimeout(() => { ready = true; $('#splashTap').classList.add('show'); }, 4000);
+  // نحسب من بداية تحميل الصفحة (مو من لحظة تشغيل السكربت) ونعوّض وقت تشغيل أندرويد، فيطلع "اضغط للمتابعة" بعد ~4 ثواني من فتح التطبيق
+  const SPLASH_MS = 3200;
+  const elapsed = (window.performance && performance.now) ? performance.now() : 0;
+  setTimeout(() => { ready = true; $('#splashTap').classList.add('show'); }, Math.max(300, SPLASH_MS - elapsed));
   $('#splash').addEventListener('click', () => { if (ready) startApp(); });
 
   // تحديث ما بعد الرجوع للتطبيق

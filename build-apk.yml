@@ -1,0 +1,96 @@
+name: Build APK
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Download Arabic font (Tajawal)
+        continue-on-error: true
+        run: |
+          mkdir -p www/fonts
+          BASE=https://raw.githubusercontent.com/google/fonts/main/ofl/tajawal
+          for w in Regular Medium Bold ExtraBold; do
+            curl -fsSL "$BASE/Tajawal-$w.ttf" -o "www/fonts/Tajawal-$w.ttf" || echo "font $w not downloaded"
+          done
+          ls -la www/fonts
+
+      - name: Add Android platform
+        run: npx cap add android
+
+      - name: Apply icons, splash and theme
+        run: |
+          RES=android/app/src/main/res
+          # app icons (replace all launcher icons, drop the adaptive-icon XML so ours is used)
+          rm -rf $RES/mipmap-anydpi-v26
+          for d in mdpi hdpi xhdpi xxhdpi xxxhdpi; do
+            cp icons/mipmap-$d/ic_launcher.png       $RES/mipmap-$d/ic_launcher.png
+            cp icons/mipmap-$d/ic_launcher_round.png $RES/mipmap-$d/ic_launcher_round.png
+            rm -f $RES/mipmap-$d/ic_launcher_foreground.png
+          done
+          # native launch splash = solid dark color (same background as the in-app splash)
+          for f in $(find $RES -name "splash.png"); do cp icons/splash-solid.png "$f"; done
+          # status bar / theme colors
+          if [ -f $RES/values/colors.xml ]; then
+            sed -i 's/#3F51B5/#0A1326/g; s/#303F9F/#0A1326/g; s/#FF4081/#F5B81F/g' $RES/values/colors.xml
+          fi
+          # notification permission (Android 13+) and exact alarms
+          MANIFEST=android/app/src/main/AndroidManifest.xml
+          for p in POST_NOTIFICATIONS SCHEDULE_EXACT_ALARM VIBRATE; do
+            grep -q "android.permission.$p" $MANIFEST || sed -i "s#</manifest>#    <uses-permission android:name=\"android.permission.$p\" />\n</manifest>#" $MANIFEST
+          done
+          # force portrait layout for a calculator-style app
+          sed -i 's#<activity#<activity android:screenOrientation="portrait"#' $MANIFEST
+          cat $MANIFEST
+
+      - name: Sync web files into Android
+        run: npx cap sync android
+
+      - name: Build debug APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Rename APK
+        run: |
+          cp android/app/build/outputs/apk/debug/app-debug.apk Hasib-Almuadalat.apk
+          ls -la Hasib-Almuadalat.apk
+
+      - name: Upload APK as artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Hasib-Almuadalat-APK
+          path: Hasib-Almuadalat.apk
+
+      - name: Publish APK as a GitHub Release (direct download from phone)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "build-${{ github.run_number }}" Hasib-Almuadalat.apk \
+            --title "حاسب المعدلات - build ${{ github.run_number }}" \
+            --notes "نزّل ملف Hasib-Almuadalat.apk وثبّته على الهاتف."

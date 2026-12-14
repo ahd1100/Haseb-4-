@@ -1,0 +1,15 @@
+{
+  "appId": "com.horizonmyth.hasibalmuadalat",
+  "appName": "حاسب المعدلات",
+  "webDir": "www",
+  "backgroundColor": "#0a1326",
+  "android": {
+    "backgroundColor": "#0a1326",
+    "allowMixedContent": false
+  },
+  "plugins": {
+    "LocalNotifications": {
+      "iconColor": "#F5B81F"
+    }
+  }
+}

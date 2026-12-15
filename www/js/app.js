@@ -22,24 +22,64 @@
       { id: 2, name: '', score: '', max: 100, fail: '' },
       { id: 3, name: '', score: '', max: 100, fail: '' }
     ],
-    settings: { threshold: 70, failPct: 50 },
+    settings: { threshold: 70, failPct: 50, theme: 'navy' },
     account: null,          // {name, email, hash}
     session: 'guest',       // guest | user
     sessions: [],           // حصص الدراسة
     events: [],             // مواعيد أخرى
     results: { date: '', dayBefore: true, onTime: true },
     pomo: { work: 25, rest: 5, doneToday: 0, day: '' },
-    nextId: 1000
+    nextId: 1000,
+    targetPct: ''
   });
 
   let S;
   try { S = Object.assign(DEFAULT(), JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (e) { S = DEFAULT(); }
-  S.settings = Object.assign({ threshold: 70, failPct: 50 }, S.settings);
+  S.settings = Object.assign({ threshold: 70, failPct: 50, theme: 'navy' }, S.settings);
   S.pomo = Object.assign({ work: 25, rest: 5, doneToday: 0, day: '' }, S.pomo);
   S.results = Object.assign({ date: '', dayBefore: true, onTime: true }, S.results);
 
   function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* ignore */ } }
   const newId = () => (S.nextId++);
+
+  /* ================= الثيمات (ألوان التطبيق) ================= */
+  // [id, الاسم, خلفية, بطاقة, لون التمييز, لون النص, نص فوق التمييز, لون أشرطة النظام, فاتح؟]
+  const THEMES = [
+    ['navy', 'كحلي وذهبي', '#0a1326', '#14214a', '#f5b81f', '#eef2ff', '#231a00', '#101b38', false],
+    ['black', 'أسود وبرتقالي', '#000000', '#15151c', '#ff8a3d', '#f5f5f7', '#1f0d00', '#0b0b10', false],
+    ['emerald', 'أخضر زمردي', '#06190f', '#10301f', '#4ade80', '#ecfdf3', '#052e16', '#0b2418', false],
+    ['purple', 'بنفسجي', '#120a24', '#241647', '#a78bfa', '#f3eeff', '#1b0a3a', '#1a1033', false],
+    ['rose', 'وردي', '#1f0a14', '#3a1426', '#fb7185', '#fff0f4', '#2a0614', '#2b0f1d', false],
+    ['ocean', 'أزرق سماوي', '#04202b', '#0b3a4f', '#38bdf8', '#ecf9ff', '#00212f', '#072d3d', false],
+    ['sunset', 'غروب', '#1c0f08', '#3a2012', '#fb923c', '#fff3e8', '#2a1000', '#2a170d', false],
+    ['light', 'فاتح أزرق', '#eef2fa', '#ffffff', '#2563eb', '#0f1a33', '#ffffff', '#ffffff', true],
+    ['warm', 'فاتح دافئ', '#fbf6ee', '#ffffff', '#d97706', '#2b1d0e', '#ffffff', '#fffdf8', true]
+  ].map((a) => ({ id: a[0], name: a[1], bg: a[2], card: a[3], accent: a[4], text: a[5], onAccent: a[6], bar: a[7], light: a[8] }));
+
+  let barPlugin;
+  function getBarPlugin() {
+    if (barPlugin !== undefined) return barPlugin;
+    barPlugin = null;
+    try {
+      if (window.Capacitor && Capacitor.isNativePlatform && Capacitor.isNativePlatform()) {
+        barPlugin = (Capacitor.registerPlugin ? Capacitor.registerPlugin('BarColors') : null) || (Capacitor.Plugins && Capacitor.Plugins.BarColors) || null;
+      }
+    } catch (e) { barPlugin = null; }
+    return barPlugin;
+  }
+  function setBars(t) {
+    try {
+      const b = getBarPlugin();
+      if (b) { const r = b.setColor({ color: t.bar, light: !!t.light }); if (r && r.catch) r.catch(() => {}); }
+    } catch (e) { /* ignore */ }
+  }
+  function applyTheme(id, bars) {
+    const t = THEMES.find((x) => x.id === id) || THEMES[0];
+    document.documentElement.setAttribute('data-theme', t.id);
+    const m = document.querySelector('meta[name=theme-color]'); if (m) m.setAttribute('content', t.bar);
+    if (bars) setBars(t);
+  }
+  applyTheme(S.settings.theme, false);
 
   /* ================= واجهة مساعدة ================= */
   let toastT;
@@ -187,7 +227,7 @@
     return { sc, mx, total, done, fails, main: total };
   }
 
-  // العلامة المطلوبة للمواد المتبقية (اللي ما انكتب لها علامة) لتحقيق معدل هدف
+  // كم لازم أجيب بالمواد المتبقية (اللي علامتها فاضية) لأوصل للمعدل الهدف
   function targetCalc(target) {
     const rem = [], doneS = [];
     S.subjects.forEach((s, i) => {
@@ -195,12 +235,13 @@
       if (mx == null || mx <= 0) return;
       (subjPct(s) == null ? rem : doneS).push({ s, i, mx });
     });
-    if (!rem.length) return { kind: 'norem' };
-    const allMx = rem.concat(doneS).reduce((a, x) => a + x.mx, 0);
     const doneSc = doneS.reduce((a, x) => a + num(x.s.score), 0);
+    const doneMx = doneS.reduce((a, x) => a + x.mx, 0);
+    const cur = doneMx > 0 ? (doneSc / doneMx) * 100 : null;
+    if (!rem.length) return { kind: 'norem', cur, count: doneS.length };
     const remMx = rem.reduce((a, x) => a + x.mx, 0);
-    const need = ((target * allMx / 100 - doneSc) / remMx) * 100;
-    return { kind: 'ok', need, rem };
+    const need = ((target * (doneMx + remMx) / 100 - doneSc) / remMx) * 100;
+    return { kind: 'ok', need, rem, cur };
   }
 
   /* ================= الواجهة: التبويبات ================= */
@@ -244,16 +285,18 @@
       </div>
       <div class="card" id="focusCard"></div>
       <div class="card" id="targetCard">
-        <h2>المعدل المطلوب</h2>
-        <div class="muted">اترك علامة المادة فاضية إذا لسا ما أخذتها، وحط المعدل اللي بدك تحققه.</div>
-        <label class="lbl">المعدل الهدف %</label>
-        <input type="number" inputmode="decimal" id="targetIn" placeholder="مثال: 90" value="">
+        <h2>كم لازم أجيب؟</h2>
+        <div class="muted">اختر المعدل اللي بدك توصله، وبقلك شو لازم تجيب بالمواد اللي لسا ما حطيت علامتها (اتركها فاضية).</div>
+        <div class="chips mt" id="targetChips">${[70, 80, 85, 90, 95].map((v) => `<button class="chip" data-v="${v}">${v}%</button>`).join('')}</div>
+        <input type="number" inputmode="decimal" id="targetIn" class="mt" placeholder="أو اكتب رقم ثاني" value="">
         <div id="targetOut" class="mt"></div>
       </div>`;
     drawSubjects();
     $('#addSubj').onclick = () => { S.subjects.push({ id: newId(), name: '', score: '', max: 100, fail: '' }); save(); drawSubjects(); setTimeout(() => $('#view').scrollTo({ top: 99999, behavior: 'smooth' }), 50); };
     $('#clearScores').onclick = () => { S.subjects.forEach((s) => (s.score = '')); save(); drawSubjects(); };
-    $('#targetIn').addEventListener('input', updateTarget);
+    $('#targetIn').value = S.targetPct || '';
+    $('#targetIn').addEventListener('input', () => { S.targetPct = $('#targetIn').value; save(); updateTarget(); });
+    $$('#targetChips .chip').forEach((c) => c.addEventListener('click', () => { $('#targetIn').value = c.dataset.v; S.targetPct = c.dataset.v; save(); updateTarget(); }));
     updateAll();
   }
 
@@ -334,15 +377,27 @@
   function updateTarget() {
     const out = $('#targetOut'); if (!out) return;
     const t = num($('#targetIn').value);
+    $$('#targetChips .chip').forEach((c) => c.classList.toggle('on', t != null && +c.dataset.v === t));
     if (t == null) { out.innerHTML = ''; return; }
     const r = targetCalc(t);
-    if (r.kind === 'norem') { out.innerHTML = '<div class="note">كل المواد إلها علامات. اترك علامة مادة فاضية لنحسب المطلوب فيها.</div>'; return; }
-    let msg;
-    if (r.need > 100) msg = `<div class="note">الهدف ${fmt(t)}% صعب جداً: بدك أكتر من 100% بالمواد المتبقية (${fmt(r.need)}%).</div>`;
-    else if (r.need <= 0) msg = '<div class="note">أنت محقق الهدف خلص حتى لو جبت صفر بالباقي. ما شاء الله!</div>';
-    else msg = `<div class="note">لتوصل ${fmt(t)}% لازم تجيب <b>${fmt(r.need)}%</b> بالمعدل بالمواد المتبقية.</div>`;
-    const rows = (r.need > 0 && r.need <= 100) ? r.rem.map((x) => `<div class="listitem"><div class="grow"><b>${esc(subjName(x.s, x.i))}</b></div><span class="tag warn">${fmt((r.need / 100) * x.mx, 1)} من ${fmt(x.mx, 1)}</span></div>`).join('') : '';
-    out.innerHTML = msg + rows;
+    if (r.kind === 'norem') {
+      if (r.cur == null) { out.innerHTML = '<div class="note">أضف موادك وعلاماتها أولاً.</div>'; return; }
+      out.innerHTML = r.cur >= t
+        ? `<div class="need"><div class="v good">${fmt(r.cur)}%</div><div class="muted">معدلك الحالي، وحققت الهدف ${fmt(t)}%!</div></div>`
+        : `<div class="need"><div class="v warn">${fmt(r.cur)}%</div><div class="muted">معدلك الحالي، ما وصلت لـ ${fmt(t)}%.<br>كل موادك إلها علامات، فاترك علامة مادة فاضية إذا بدك تحسب مادة لسا ما أخذتها.</div></div>`;
+      return;
+    }
+    const need = r.need;
+    let cls, verdict;
+    if (need <= 0) { cls = 'good'; verdict = 'محقق الهدف حتى لو جبت صفر بالباقي!'; }
+    else if (need > 100) { cls = 'bad'; verdict = 'مستحيل بالمواد المتبقية، الهدف أعلى من اللي ممكن توصله.'; }
+    else if (need >= 90) { cls = 'warn'; verdict = 'صعب شوي، بدك تركيز عالي.'; }
+    else { cls = 'good'; verdict = 'ممكن، كمّل!'; }
+    const names = r.rem.map((x) => {
+      const mark = need > 0 && need <= 100 ? ' · ' + fmt((need / 100) * x.mx, 1) + ' من ' + fmt(x.mx, 1) : '';
+      return `<span class="chip">${esc(subjName(x.s, x.i))}${mark}</span>`;
+    }).join('');
+    out.innerHTML = `<div class="need"><div class="muted">لازم تجيب بالمواد المتبقية</div><div class="v ${cls}">${need <= 0 ? '0%' : fmt(need) + '%'}</div><div class="muted">${verdict}</div></div><div class="chips mt">${names}</div>`;
   }
 
   /* ================= 2) الدراسة ================= */
@@ -396,7 +451,9 @@
   }
   function pomoDraw() {
     const t = $('#pTime'); if (!t) return;
-    t.textContent = pad(Math.floor(P.left / 60)) + ':' + pad(P.left % 60);
+    const hh = Math.floor(P.left / 3600), mm = Math.floor((P.left % 3600) / 60), ss = P.left % 60;
+    t.textContent = hh > 0 ? hh + ':' + pad(mm) + ':' + pad(ss) : pad(mm) + ':' + pad(ss);
+    t.classList.toggle('long', hh > 0);
     $('#pMode').textContent = P.mode === 'work' ? 'وقت التركيز' : 'استراحة';
     const circ = 2 * Math.PI * 80;
     const fg = $('#pFg'); fg.style.strokeDasharray = circ; fg.style.strokeDashoffset = circ * (1 - (P.total ? P.left / P.total : 0));
@@ -440,8 +497,9 @@
     $('#pReset').onclick = () => { pomoNotif(false); pomoReset(P.mode); pomoDraw(); };
     $('#pSkip').onclick = () => { pomoNotif(false); pomoReset(P.mode === 'work' ? 'rest' : 'work'); pomoDraw(); };
     const applyDur = () => {
-      const w = Math.min(120, Math.max(1, parseInt($('#pWork').value) || 25));
-      const r = Math.min(60, Math.max(1, parseInt($('#pRest').value) || 5));
+      const w = Math.max(1, parseInt($('#pWork').value) || 25);
+      const r = Math.max(1, parseInt($('#pRest').value) || 5);
+      $('#pWork').value = w; $('#pRest').value = r;
       S.pomo.work = w; S.pomo.rest = r; save();
       if (!P.running) { pomoReset(P.mode); pomoDraw(); }
     };
@@ -628,8 +686,22 @@
         <div class="muted">كل بياناتك محفوظة على هاتفك فقط.</div>
         <button class="btn danger block mt" id="resetAll">مسح كل البيانات</button>
       </div>
-      <div class="footer">حاسب المعدلات · الإصدار 1.0<br>Horizon Myth Studio</div>`;
+      <div class="card">
+        <h2>ألوان التطبيق</h2>
+        <div class="muted">اختر الألوان اللي بتريحك، بتنحفظ تلقائياً.</div>
+        <div class="themes" id="themes">${THEMES.map((t) => {
+          const sel = S.settings.theme === t.id;
+          return `<button class="theme${sel ? ' sel' : ''}" data-id="${t.id}" style="background:${t.bg};border-color:${sel ? t.accent : 'transparent'};color:${t.text}">
+            <span class="pv" style="background:${t.card}"><i style="background:${t.accent}"></i><b style="background:${t.text}"></b></span>
+            <span>${t.name}</span>${sel ? `<em class="chk" style="background:${t.accent};color:${t.onAccent}">✓</em>` : ''}</button>`;
+        }).join('')}</div>
+      </div>
+      <div class="footer">حاسب المعدلات · الإصدار 1.1<br>Horizon Myth Studio</div>`;
 
+    $$('#themes .theme').forEach((b) => b.addEventListener('click', () => {
+      S.settings.theme = b.dataset.id; save(); applyTheme(b.dataset.id, true);
+      const top = $('#view').scrollTop; render(); $('#view').scrollTop = top;
+    }));
     $('#fp').oninput = (e) => { S.settings.failPct = +e.target.value; $('#fpVal').textContent = e.target.value + '%'; save(); };
     $('#th').oninput = (e) => { S.settings.threshold = +e.target.value; $('#thVal').textContent = e.target.value + '%'; save(); };
     $('#permBtn').onclick = async () => { const ok = await needNotif(); if (ok) toast('الإشعارات مفعّلة'); };
@@ -642,7 +714,7 @@
       openSheet(`<h2 style="margin-top:0">مسح كل البيانات؟</h2><div class="muted">رح تنمسح المواد والحصص والمواعيد والحساب. ما في رجعة.</div>
         <div class="row mt" style="gap:8px"><button class="btn danger grow" id="yes">نعم، امسح</button><button class="btn grow" id="no">إلغاء</button></div>`);
       $('#no').onclick = closeSheet;
-      $('#yes').onclick = async () => { const ln = LN(); try { ln && await ln.cancel({ notifications: (await ln.getPending()).notifications }); } catch (e) { /* ignore */ } S = DEFAULT(); save(); pomoReset('work'); render(); toast('تم المسح'); };
+      $('#yes').onclick = async () => { const ln = LN(); try { ln && await ln.cancel({ notifications: (await ln.getPending()).notifications }); } catch (e) { /* ignore */ } S = DEFAULT(); save(); pomoReset('work'); applyTheme(S.settings.theme, true); render(); toast('تم المسح'); };
     };
     if ($('#logout')) $('#logout').onclick = () => { S.session = 'guest'; save(); render(); toast('رجعت كضيف'); };
     if ($('#signup')) $('#signup').onclick = signupSheet;
@@ -683,6 +755,7 @@
   function startApp() {
     const splash = $('#splash');
     $('#app').style.visibility = 'visible';
+    applyTheme(S.settings.theme, true);
     splash.classList.add('hide');
     setTimeout(() => splash.remove(), 600);
     render();

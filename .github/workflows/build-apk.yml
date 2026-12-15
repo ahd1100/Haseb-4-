@@ -63,6 +63,13 @@ jobs:
             sed -i 's|</style>|    <item name="android:navigationBarColor">#0A1326</item>\n    <item name="android:statusBarColor">#0A1326</item>\n</style>|g' $RES/values/styles.xml
             cat $RES/values/styles.xml
           fi
+          # custom native plugin: lets the app recolor the status/navigation bars when the theme changes
+          MA=$(find android/app/src/main/java -name MainActivity.java | head -n1)
+          JDIR=$(dirname "$MA")
+          PKG=$(grep -m1 -oP '^package \K[^;]+' "$MA")
+          echo "package: $PKG in $JDIR"
+          sed "s/__PKG__/$PKG/" native/BarColorsPlugin.java > "$JDIR/BarColorsPlugin.java"
+          sed "s/__PKG__/$PKG/" native/MainActivity.java > "$MA"
           # notification permission (Android 13+) and exact alarms
           MANIFEST=android/app/src/main/AndroidManifest.xml
           for p in POST_NOTIFICATIONS SCHEDULE_EXACT_ALARM VIBRATE; do

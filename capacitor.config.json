@@ -10,6 +10,12 @@
   "plugins": {
     "LocalNotifications": {
       "iconColor": "#F5B81F"
+    },
+    "FirebaseAuthentication": {
+      "skipNativeAuth": false,
+      "providers": [
+        "google.com"
+      ]
     }
   }
 }

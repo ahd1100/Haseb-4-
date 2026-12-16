@@ -22,24 +22,38 @@
       { id: 2, name: '', score: '', max: 100, fail: '' },
       { id: 3, name: '', score: '', max: 100, fail: '' }
     ],
-    settings: { threshold: 70, failPct: 50, theme: 'navy' },
+    settings: { threshold: 70, failPct: 50, theme: 'navy', sound: true, hpp: 2 },
     account: null,          // {name, email, hash}
     session: 'guest',       // guest | user
     sessions: [],           // حصص الدراسة
     events: [],             // مواعيد أخرى
     results: { date: '', dayBefore: true, onTime: true },
-    pomo: { work: 25, rest: 5, doneToday: 0, day: '' },
+    pomo: { work: 25, rest: 5, doneToday: 0, day: '', total: 0 },
     nextId: 1000,
-    targetPct: ''
+    targetPct: '',
+    plans: {},              // خطة كل يوم: {'2026-12-14': [مهام]}
+    log: {},                // سجل الدراسة: {'2026-12-14': {مادة: دقائق}}
+    history: [],            // نتائج محفوظة للمقارنة
+    ach: {},                // الإنجازات المفتوحة
+    timer: null,            // حالة المؤقت (تستمر بالخلفية)
+    weeklyGoal: 10,         // هدف الدراسة الأسبوعي بالساعات
+    certName: '',           // الاسم على الشهادات
+    cloud: null,            // معلومات الحساب السحابي
+    updatedAt: 0
   });
 
   let S;
   try { S = Object.assign(DEFAULT(), JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (e) { S = DEFAULT(); }
-  S.settings = Object.assign({ threshold: 70, failPct: 50, theme: 'navy' }, S.settings);
-  S.pomo = Object.assign({ work: 25, rest: 5, doneToday: 0, day: '' }, S.pomo);
+  S.settings = Object.assign({ threshold: 70, failPct: 50, theme: 'navy', sound: true, hpp: 2 }, S.settings);
+  S.pomo = Object.assign({ work: 25, rest: 5, doneToday: 0, day: '', total: 0 }, S.pomo);
   S.results = Object.assign({ date: '', dayBefore: true, onTime: true }, S.results);
 
-  function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* ignore */ } }
+  const HM = window.HM = { views: {}, more: {} };
+  function save() {
+    S.updatedAt = Date.now();
+    try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* ignore */ }
+    try { if (HM.afterSave) HM.afterSave(); } catch (e) { /* ignore */ }
+  }
   const newId = () => (S.nextId++);
 
   /* ================= الثيمات (ألوان التطبيق) ================= */
@@ -249,18 +263,21 @@
     calc: '<rect x="5" y="3" width="14" height="18" rx="3"/><path d="M8 7h8M8 12h2M14 12h2M8 16h2M14 16h2"/>',
     study: '<circle cx="12" cy="13" r="7.5"/><path d="M12 9v4l2.5 2M9 2.5h6"/>',
     dates: '<rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/>',
+    analysis: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
+    more: '<circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/>',
     tips: '<path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2V16h5v-.1c0-.8.4-1.5 1-2A6 6 0 0 0 12 3z"/>',
     settings: '<circle cx="12" cy="12" r="3.2"/><path d="M19.4 14a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3h0a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9v0a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>'
   };
   const TABS = [
-    ['calc', 'الحاسبة'], ['study', 'الدراسة'], ['dates', 'المواعيد'], ['tips', 'نصائح'], ['settings', 'الإعدادات']
+    ['calc', 'الحاسبة'], ['study', 'الدراسة'], ['analysis', 'التحليل'], ['dates', 'المواعيد'], ['more', 'المزيد']
   ];
   let tab = 'calc';
+  let moreSub = null;
 
   function renderNav() {
     $('#nav').innerHTML = TABS.map(([k, n]) =>
       `<button data-tab="${k}" class="${k === tab ? 'active' : ''}"><svg viewBox="0 0 24 24">${ICONS[k]}</svg>${n}</button>`).join('');
-    $$('#nav button').forEach((b) => b.addEventListener('click', () => { tab = b.dataset.tab; render(); $('#view').scrollTop = 0; }));
+    $$('#nav button').forEach((b) => b.addEventListener('click', () => { tab = b.dataset.tab; moreSub = null; render(); $('#view').scrollTop = 0; }));
   }
   function renderGreet() {
     $('#greet').textContent = S.session === 'user' && S.account ? 'أهلاً ' + S.account.name : 'أهلاً بك (ضيف)';
@@ -271,7 +288,7 @@
     clearTimers(); closeSheet();
     renderNav(); renderGreet();
     const v = $('#view');
-    ({ calc: viewCalc, study: viewStudy, dates: viewDates, tips: viewTips, settings: viewSettings })[tab](v);
+    (HM.views[tab] || function () {})(v);
   }
 
   /* ================= 1) الحاسبة ================= */
@@ -283,6 +300,7 @@
         <button class="btn gold grow" id="addSubj">+ إضافة مادة</button>
         <button class="btn" id="clearScores">مسح العلامات</button>
       </div>
+      <button class="btn block" id="saveRes" style="margin:-4px 0 14px;border-color:var(--gold);color:var(--gold2)">💾 حفظ النتيجة (للمقارنة والإنجازات)</button>
       <div class="card" id="focusCard"></div>
       <div class="card" id="targetCard">
         <h2>كم لازم أجيب؟</h2>
@@ -293,6 +311,7 @@
       </div>`;
     drawSubjects();
     $('#addSubj').onclick = () => { S.subjects.push({ id: newId(), name: '', score: '', max: 100, fail: '' }); save(); drawSubjects(); setTimeout(() => $('#view').scrollTo({ top: 99999, behavior: 'smooth' }), 50); };
+    $('#saveRes').onclick = saveResultSheet;
     $('#clearScores').onclick = () => { S.subjects.forEach((s) => (s.score = '')); save(); drawSubjects(); };
     $('#targetIn').value = S.targetPct || '';
     $('#targetIn').addEventListener('input', () => { S.targetPct = $('#targetIn').value; save(); updateTarget(); });
@@ -400,162 +419,6 @@
     out.innerHTML = `<div class="need"><div class="muted">لازم تجيب بالمواد المتبقية</div><div class="v ${cls}">${need <= 0 ? '0%' : fmt(need) + '%'}</div><div class="muted">${verdict}</div></div><div class="chips mt">${names}</div>`;
   }
 
-  /* ================= 2) الدراسة ================= */
-  // مؤقت بومودورو
-  const P = { mode: 'work', left: 25 * 60, running: false, endAt: 0, total: 25 * 60 };
-  function pomoReset(mode) {
-    P.mode = mode; P.total = (mode === 'work' ? S.pomo.work : S.pomo.rest) * 60; P.left = P.total; P.running = false;
-  }
-  pomoReset('work');
-  function beep() {
-    try {
-      const ac = new (window.AudioContext || window.webkitAudioContext)();
-      [0, 0.25, 0.5].forEach((d) => {
-        const o = ac.createOscillator(), g = ac.createGain();
-        o.frequency.value = 880; o.connect(g); g.connect(ac.destination);
-        g.gain.setValueAtTime(0.2, ac.currentTime + d); g.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + d + 0.2);
-        o.start(ac.currentTime + d); o.stop(ac.currentTime + d + 0.22);
-      });
-    } catch (e) { /* ignore */ }
-    try { navigator.vibrate && navigator.vibrate([200, 100, 200]); } catch (e) { /* ignore */ }
-  }
-  async function pomoNotif(on) {
-    const ln = LN(); if (!ln) return;
-    try {
-      await ln.cancel({ notifications: [{ id: 3 }] });
-      if (on && (await notifPermission(false))) {
-        await ln.schedule({ notifications: [{
-          id: 3, channelId: 'study',
-          title: P.mode === 'work' ? 'خلصت جلسة التركيز' : 'خلصت الاستراحة',
-          body: P.mode === 'work' ? 'أخذ استراحة، تستاهل!' : 'يلا نرجع للدراسة.',
-          schedule: { at: new Date(P.endAt), allowWhileIdle: true }
-        }] });
-      }
-    } catch (e) { /* ignore */ }
-  }
-  function pomoTick() {
-    if (P.running) {
-      P.left = Math.max(0, Math.round((P.endAt - Date.now()) / 1000));
-      if (P.left <= 0) {
-        P.running = false; beep();
-        if (P.mode === 'work') {
-          const day = new Date().toDateString();
-          if (S.pomo.day !== day) { S.pomo.day = day; S.pomo.doneToday = 0; }
-          S.pomo.doneToday++; save();
-        }
-        toast(P.mode === 'work' ? 'خلصت الجلسة! خذ استراحة' : 'خلصت الاستراحة، يلا نكمل');
-        pomoReset(P.mode === 'work' ? 'rest' : 'work');
-      }
-    }
-    pomoDraw();
-  }
-  function pomoDraw() {
-    const t = $('#pTime'); if (!t) return;
-    const hh = Math.floor(P.left / 3600), mm = Math.floor((P.left % 3600) / 60), ss = P.left % 60;
-    t.textContent = hh > 0 ? hh + ':' + pad(mm) + ':' + pad(ss) : pad(mm) + ':' + pad(ss);
-    t.classList.toggle('long', hh > 0);
-    $('#pMode').textContent = P.mode === 'work' ? 'وقت التركيز' : 'استراحة';
-    const circ = 2 * Math.PI * 80;
-    const fg = $('#pFg'); fg.style.strokeDasharray = circ; fg.style.strokeDashoffset = circ * (1 - (P.total ? P.left / P.total : 0));
-    $('#pStart').textContent = P.running ? 'إيقاف مؤقت' : (P.left < P.total ? 'متابعة' : 'ابدأ');
-    const day = new Date().toDateString();
-    $('#pDone').textContent = 'جلسات اليوم: ' + (S.pomo.day === day ? S.pomo.doneToday : 0);
-  }
-
-  function viewStudy(v) {
-    const sessions = S.sessions.slice().sort((a, b) => a.time.localeCompare(b.time));
-    v.innerHTML = `
-      <div class="card timer">
-        <h2>مؤقت التركيز (بومودورو)</h2>
-        <span class="mode" id="pMode"></span>
-        <div class="ring">
-          <svg viewBox="0 0 190 190"><circle class="bg" cx="95" cy="95" r="80"/><circle class="fg" id="pFg" cx="95" cy="95" r="80"/></svg>
-          <div class="inner"><div class="time" id="pTime">25:00</div></div>
-        </div>
-        <div class="row" style="justify-content:center;gap:8px">
-          <button class="btn gold" id="pStart" style="min-width:130px">ابدأ</button>
-          <button class="btn" id="pReset">إعادة</button>
-          <button class="btn" id="pSkip">تخطي</button>
-        </div>
-        <div class="row mt" style="gap:10px">
-          <div class="grow"><label class="lbl" style="margin-top:0">دقائق التركيز</label><input type="number" inputmode="numeric" id="pWork" value="${S.pomo.work}"></div>
-          <div class="grow"><label class="lbl" style="margin-top:0">دقائق الاستراحة</label><input type="number" inputmode="numeric" id="pRest" value="${S.pomo.rest}"></div>
-        </div>
-        <div class="muted mt" id="pDone"></div>
-      </div>
-
-      <div class="card">
-        <div class="row between"><h2 style="margin:0">جدول الدراسة</h2><button class="btn small gold" id="addSess">+ حصة</button></div>
-        <div id="sessList" class="mt">${sessions.length ? sessions.map(sessItem).join('') : '<div class="empty">ما في حصص. أضف حصة وحدد أيامها ووقتها وبنذكّرك.</div>'}</div>
-      </div>`;
-
-    $('#pStart').onclick = async () => {
-      if (P.running) { P.running = false; pomoNotif(false); }
-      else { P.running = true; P.endAt = Date.now() + P.left * 1000; if (await notifPermission(true)) pomoNotif(true); }
-      pomoDraw();
-    };
-    $('#pReset').onclick = () => { pomoNotif(false); pomoReset(P.mode); pomoDraw(); };
-    $('#pSkip').onclick = () => { pomoNotif(false); pomoReset(P.mode === 'work' ? 'rest' : 'work'); pomoDraw(); };
-    const applyDur = () => {
-      const w = Math.max(1, parseInt($('#pWork').value) || 25);
-      const r = Math.max(1, parseInt($('#pRest').value) || 5);
-      $('#pWork').value = w; $('#pRest').value = r;
-      S.pomo.work = w; S.pomo.rest = r; save();
-      if (!P.running) { pomoReset(P.mode); pomoDraw(); }
-    };
-    $('#pWork').addEventListener('change', applyDur); $('#pRest').addEventListener('change', applyDur);
-    $('#addSess').onclick = () => sessionSheet();
-    $$('#sessList .switch input').forEach((i) => i.addEventListener('change', async () => {
-      const s = S.sessions.find((x) => x.id === +i.dataset.id); s.on = i.checked; save();
-      if (s.on) await needNotif(); rescheduleAll();
-    }));
-    $$('#sessList .del').forEach((b) => b.addEventListener('click', () => {
-      S.sessions = S.sessions.filter((x) => x.id !== +b.dataset.id); save(); rescheduleAll(); render();
-    }));
-    pomoDraw();
-    timers.push(setInterval(pomoTick, 500));
-  }
-
-  function sessItem(s) {
-    const days = DAY_ORDER.filter((d) => s.days.indexOf(d) > -1).map((d) => DAYS[d]).join('، ');
-    return `<div class="listitem">
-      <div class="ic">${esc(s.time)}</div>
-      <div class="grow"><b>${esc(s.subject || 'حصة دراسة')}</b><span class="muted">${esc(days)} · ${s.duration} د${s.before ? ' · تنبيه قبل ' + s.before + ' د' : ''}</span></div>
-      <label class="switch"><input type="checkbox" data-id="${s.id}" ${s.on ? 'checked' : ''}><span></span></label>
-      <button class="btn small danger del" data-id="${s.id}">حذف</button>
-    </div>`;
-  }
-
-  function sessionSheet() {
-    const names = S.subjects.map((s, i) => s.name && s.name.trim()).filter(Boolean);
-    openSheet(`
-      <h2 style="margin-top:0">حصة دراسة جديدة</h2>
-      <label class="lbl">المادة</label>
-      <input type="text" id="sSubj" list="subjNames" placeholder="اسم المادة">
-      <datalist id="subjNames">${names.map((n) => `<option value="${esc(n)}">`).join('')}</datalist>
-      <label class="lbl">الأيام</label>
-      <div class="chips" id="sDays">${DAY_ORDER.map((d) => `<button class="chip" data-d="${d}">${DAYS[d]}</button>`).join('')}</div>
-      <div class="row mt" style="gap:10px">
-        <div class="grow"><label class="lbl" style="margin-top:0">الوقت</label><input type="time" id="sTime" value="17:00"></div>
-        <div class="grow"><label class="lbl" style="margin-top:0">المدة (دقيقة)</label><input type="number" inputmode="numeric" id="sDur" value="60"></div>
-      </div>
-      <label class="lbl">التنبيه قبل الحصة</label>
-      <select id="sBefore"><option value="0">وقت الحصة بالضبط</option><option value="5">قبل 5 دقائق</option><option value="10" selected>قبل 10 دقائق</option><option value="15">قبل 15 دقيقة</option><option value="30">قبل 30 دقيقة</option><option value="60">قبل ساعة</option></select>
-      <div class="row mt" style="gap:8px"><button class="btn gold grow" id="sSave">حفظ الحصة</button><button class="btn" id="sCancel">إلغاء</button></div>`);
-    $$('#sDays .chip').forEach((c) => c.addEventListener('click', () => c.classList.toggle('on')));
-    $('#sCancel').onclick = closeSheet;
-    $('#sSave').onclick = async () => {
-      const days = $$('#sDays .chip.on').map((c) => +c.dataset.d);
-      if (!days.length) return toast('اختر يوم واحد على الأقل');
-      if (!$('#sTime').value) return toast('اختر الوقت');
-      S.sessions.push({
-        id: newId(), subject: $('#sSubj').value.trim(), days, time: $('#sTime').value,
-        duration: parseInt($('#sDur').value) || 60, before: parseInt($('#sBefore').value) || 0, on: true
-      });
-      save(); await needNotif(); rescheduleAll(); render(); toast('انحفظت الحصة');
-    };
-  }
-
   /* ================= 3) المواعيد ================= */
   function viewDates(v) {
     const evs = S.events.slice().sort((a, b) => new Date(a.date) - new Date(b.date));
@@ -641,32 +504,9 @@
   }
 
   /* ================= 5) الإعدادات + الحساب ================= */
-  async function sha(str) {
-    try {
-      const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(str));
-      return Array.from(new Uint8Array(b)).map((x) => x.toString(16).padStart(2, '0')).join('');
-    } catch (e) { let h = 0; for (let i = 0; i < str.length; i++) h = (h * 31 + str.charCodeAt(i)) | 0; return 'x' + h; }
-  }
-
-  function accountCard() {
-    if (S.session === 'user' && S.account) {
-      return `<div class="card"><h2>الحساب</h2>
-        <div class="listitem"><div class="ic">${esc(S.account.name.charAt(0))}</div><div class="grow"><b>${esc(S.account.name)}</b><span class="muted">${esc(S.account.email)}</span></div></div>
-        <button class="btn block mt" id="logout">تسجيل الخروج (متابعة كضيف)</button></div>`;
-    }
-    return `<div class="card"><h2>الحساب</h2>
-      <div class="muted">أنت داخل كضيف وكل ميزات التطبيق شغالة. التسجيل اختياري.</div>
-      <div class="row mt" style="gap:8px">
-        <button class="btn gold grow" id="signup">إنشاء حساب</button>
-        ${S.account ? '<button class="btn grow" id="login">تسجيل الدخول</button>' : ''}
-      </div>
-      <button class="btn block mt" disabled>التسجيل بحساب غوغل (قريباً)</button>
-    </div>`;
-  }
-
   function viewSettings(v) {
     v.innerHTML = `
-      ${accountCard()}
+      ${HM.accountHtml ? HM.accountHtml() : ''}
       <div class="card">
         <h2>حد الكسر والتركيز</h2>
         <label class="lbl" style="margin-top:0">حد الكسر الافتراضي: <b id="fpVal">${S.settings.failPct}%</b> من العظمى</label>
@@ -687,6 +527,15 @@
         <button class="btn danger block mt" id="resetAll">مسح كل البيانات</button>
       </div>
       <div class="card">
+        <label class="lbl" style="margin-top:0">تقدير ساعات الدراسة للتحسّن: <b id="hppVal">${S.settings.hpp || 2}</b> ساعة لكل 1%</label>
+        <input type="range" class="range" id="hpp" min="0.5" max="5" step="0.5" value="${S.settings.hpp || 2}">
+        <div class="muted" style="font-size:12px;margin-top:4px">يستخدمه محلل الأداء لتقدير كم ساعة تحتاج. عدّله حسب خبرتك.</div>
+      </div>
+      <div class="card">
+        <div class="row"><div class="grow"><b>أصوات التطبيق</b><div class="muted">نغمات بسيطة عند حفظ العلامات وانتهاء المؤقت والإنجازات</div></div>
+          <label class="switch"><input type="checkbox" id="soundSw" ${S.settings.sound !== false ? 'checked' : ''}><span></span></label></div>
+      </div>
+      <div class="card">
         <h2>ألوان التطبيق</h2>
         <div class="muted">اختر الألوان اللي بتريحك، بتنحفظ تلقائياً.</div>
         <div class="themes" id="themes">${THEMES.map((t) => {
@@ -696,12 +545,14 @@
             <span>${t.name}</span>${sel ? `<em class="chk" style="background:${t.accent};color:${t.onAccent}">✓</em>` : ''}</button>`;
         }).join('')}</div>
       </div>
-      <div class="footer">حاسب المعدلات · الإصدار 1.1<br>Horizon Myth Studio</div>`;
+      <div class="footer">حاسب المعدلات · الإصدار 1.2<br>Horizon Myth Studio</div>`;
 
     $$('#themes .theme').forEach((b) => b.addEventListener('click', () => {
       S.settings.theme = b.dataset.id; save(); applyTheme(b.dataset.id, true);
       const top = $('#view').scrollTop; render(); $('#view').scrollTop = top;
     }));
+    $('#hpp').oninput = (e) => { S.settings.hpp = +e.target.value; $('#hppVal').textContent = e.target.value; save(); };
+    $('#soundSw').onchange = (e) => { S.settings.sound = e.target.checked; save(); if (e.target.checked) sound('save'); };
     $('#fp').oninput = (e) => { S.settings.failPct = +e.target.value; $('#fpVal').textContent = e.target.value + '%'; save(); };
     $('#th').oninput = (e) => { S.settings.threshold = +e.target.value; $('#thVal').textContent = e.target.value + '%'; save(); };
     $('#permBtn').onclick = async () => { const ok = await needNotif(); if (ok) toast('الإشعارات مفعّلة'); };
@@ -714,42 +565,94 @@
       openSheet(`<h2 style="margin-top:0">مسح كل البيانات؟</h2><div class="muted">رح تنمسح المواد والحصص والمواعيد والحساب. ما في رجعة.</div>
         <div class="row mt" style="gap:8px"><button class="btn danger grow" id="yes">نعم، امسح</button><button class="btn grow" id="no">إلغاء</button></div>`);
       $('#no').onclick = closeSheet;
-      $('#yes').onclick = async () => { const ln = LN(); try { ln && await ln.cancel({ notifications: (await ln.getPending()).notifications }); } catch (e) { /* ignore */ } S = DEFAULT(); save(); pomoReset('work'); applyTheme(S.settings.theme, true); render(); toast('تم المسح'); };
+      $('#yes').onclick = async () => { const ln = LN(); try { ln && await ln.cancel({ notifications: (await ln.getPending()).notifications }); } catch (e) { /* ignore */ } S = DEFAULT(); save(); if (HM.onReset) HM.onReset(); applyTheme(S.settings.theme, true); render(); toast('تم المسح'); };
     };
-    if ($('#logout')) $('#logout').onclick = () => { S.session = 'guest'; save(); render(); toast('رجعت كضيف'); };
-    if ($('#signup')) $('#signup').onclick = signupSheet;
-    if ($('#login')) $('#login').onclick = loginSheet;
+    if (HM.bindAccount) HM.bindAccount();
   }
 
-  function signupSheet() {
-    openSheet(`<h2 style="margin-top:0">إنشاء حساب</h2>
-      <label class="lbl">الاسم</label><input type="text" id="aName">
-      <label class="lbl">الإيميل</label><input type="email" id="aMail" dir="ltr">
-      <label class="lbl">كلمة السر (4 أحرف على الأقل)</label><input type="password" id="aPass">
-      <div class="note mt">الحساب محفوظ على هاتفك فقط حالياً. ربط حساب غوغل ومزامنة البيانات بين الأجهزة بتحتاج خدمة إنترنت وبتنضاف لاحقاً.</div>
-      <div class="row mt" style="gap:8px"><button class="btn gold grow" id="aOk">إنشاء</button><button class="btn" id="aNo">إلغاء</button></div>`);
-    $('#aNo').onclick = closeSheet;
-    $('#aOk').onclick = async () => {
-      const name = $('#aName').value.trim(), mail = $('#aMail').value.trim(), pass = $('#aPass').value;
-      if (!name) return toast('اكتب اسمك');
-      if (!/^\S+@\S+\.\S+$/.test(mail)) return toast('الإيميل غير صحيح');
-      if (pass.length < 4) return toast('كلمة السر قصيرة');
-      S.account = { name, email: mail.toLowerCase(), hash: await sha(mail.toLowerCase() + ':' + pass) };
-      S.session = 'user'; save(); render(); toast('أهلاً ' + name);
+  /* ================= الأصوات (بسيطة، بدون ملفات) ================= */
+  let actx;
+  function audioCtx() {
+    try {
+      actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+      if (actx.state === 'suspended') actx.resume();
+      return actx;
+    } catch (e) { return null; }
+  }
+  const SOUNDS = {
+    save: [[659, 0, .12], [880, .12, .22]],
+    great: [[523, 0, .12], [659, .12, .12], [784, .24, .12], [1047, .36, .4]],
+    soft: [[392, 0, .18], [330, .18, .3]],
+    ach: [[784, 0, .1], [988, .1, .1], [1175, .2, .35]],
+    tick: [[880, 0, .06]],
+    done: [[880, 0, .18], [880, .3, .18], [1047, .6, .35]]
+  };
+  function sound(kind) {
+    if (S.settings.sound === false) return;
+    const ac = audioCtx(); if (!ac) return;
+    (SOUNDS[kind] || []).forEach((n) => {
+      try {
+        const o = ac.createOscillator(), g = ac.createGain(), t0 = ac.currentTime + n[1];
+        o.type = 'sine'; o.frequency.value = n[0]; o.connect(g); g.connect(ac.destination);
+        g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(0.22, t0 + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t0 + n[2]);
+        o.start(t0); o.stop(t0 + n[2] + 0.03);
+      } catch (e) { /* ignore */ }
+    });
+    if (kind === 'done') { try { navigator.vibrate && navigator.vibrate([200, 100, 200]); } catch (e) { /* ignore */ } }
+  }
+
+  /* ================= حفظ النتيجة (للمقارنة) ================= */
+  function saveResultSheet() {
+    const c = compute();
+    if (!c.done) return toast('اكتب علامة مادة وحدة على الأقل أولاً');
+    const def = 'نتيجة ' + (S.history.length + 1);
+    openSheet(`<h2 style="margin-top:0">حفظ النتيجة</h2>
+      <div class="muted">بتنحفظ نسخة من علاماتك الحالية (${fmt(c.total)}%) حتى نقارن تقدمك ونفتح إنجازاتك.</div>
+      <label class="lbl">اسم النتيجة</label><input type="text" id="rName" value="${esc(def)}" placeholder="مثال: اختبار الشهر الأول">
+      <div class="row mt" style="gap:8px"><button class="btn gold grow" id="rOk">حفظ</button><button class="btn" id="rNo">إلغاء</button></div>`);
+    $('#rNo').onclick = closeSheet;
+    $('#rOk').onclick = () => {
+      S.history.push({
+        id: newId(), ts: Date.now(), name: $('#rName').value.trim() || def, total: c.total,
+        subjects: S.subjects.map((x, i) => ({ n: subjName(x, i), p: subjPct(x), sc: num(x.score), mx: num(x.max), fail: isFail(x) })).filter((x) => x.p != null)
+      });
+      save(); closeSheet();
+      sound(c.total >= 90 ? 'great' : c.total >= 60 ? 'save' : 'soft');
+      toast(c.total >= 90 ? 'انحفظت، نتيجة رائعة! 🎉' : 'انحفظت النتيجة ✓');
+      if (HM.checkAch) HM.checkAch();
     };
   }
-  function loginSheet() {
-    openSheet(`<h2 style="margin-top:0">تسجيل الدخول</h2>
-      <label class="lbl">الإيميل</label><input type="email" id="lMail" dir="ltr" value="${esc(S.account ? S.account.email : '')}">
-      <label class="lbl">كلمة السر</label><input type="password" id="lPass">
-      <div class="row mt" style="gap:8px"><button class="btn gold grow" id="lOk">دخول</button><button class="btn" id="lNo">إلغاء</button></div>`);
-    $('#lNo').onclick = closeSheet;
-    $('#lOk').onclick = async () => {
-      const mail = $('#lMail').value.trim().toLowerCase();
-      if ((await sha(mail + ':' + $('#lPass').value)) === S.account.hash && mail === S.account.email) { S.session = 'user'; save(); render(); toast('أهلاً ' + S.account.name); }
-      else toast('الإيميل أو كلمة السر غلط');
-    };
+
+  /* ================= المزيد (نصائح + إعدادات + إنجازات) ================= */
+  HM.more.tips = ['نصائح للتركيز', '💡', 'نصائح بسيطة تساعدك تركز وتدرس أحسن', viewTips];
+  HM.more.settings = ['الإعدادات', '⚙️', 'الحساب والتنبيهات والألوان', viewSettings];
+  function viewMore(v) {
+    if (moreSub && HM.more[moreSub]) {
+      v.innerHTML = `<div class="row between" style="margin-bottom:12px"><button class="btn small" id="moreBack">‹ رجوع</button><b>${esc(HM.more[moreSub][0])}</b><span style="width:64px"></span></div><div id="moreBody"></div>`;
+      $('#moreBack').onclick = () => { moreSub = null; render(); };
+      HM.more[moreSub][3]($('#moreBody'));
+      return;
+    }
+    v.innerHTML = ['tips', 'settings', 'ach'].filter((k) => HM.more[k]).map((k) =>
+      `<button class="card menu-item" data-k="${k}"><span class="mi">${HM.more[k][1]}</span><span class="grow"><b>${esc(HM.more[k][0])}</b><span class="muted">${esc(HM.more[k][2])}</span></span><span class="chev2">‹</span></button>`).join('');
+    $$('.menu-item').forEach((b) => b.addEventListener('click', () => { moreSub = b.dataset.k; render(); $('#view').scrollTop = 0; }));
   }
+  HM.views.calc = viewCalc;
+  HM.views.dates = viewDates;
+  HM.views.more = viewMore;
+
+  /* ================= أدوات مشتركة للملفات الثانية ================= */
+  const dayKey = (d) => { d = d || new Date(); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); };
+  Object.defineProperty(HM, 'S', { get: () => S });
+  Object.assign(HM, {
+    $, $$, esc, num, fmt, pad, toast, openSheet, closeSheet, save, newId, render, sound, dayKey,
+    subjPct, subjName, isFail, failScore, compute, gradeLabel, barColor, DAYS, DAY_ORDER,
+    LN, notifPermission, needNotif, rescheduleAll, fmtDateTime, countdownParts, countdownHtml,
+    getTab: () => tab,
+    go: (t, more) => { tab = t; moreSub = more || null; render(); $('#view').scrollTop = 0; },
+    applyTheme: () => applyTheme(S.settings.theme, true),
+    reload: (data) => { S = Object.assign(DEFAULT(), data); S.settings = Object.assign({ threshold: 70, failPct: 50, theme: 'navy', sound: true, hpp: 2 }, S.settings); S.pomo = Object.assign({ work: 25, rest: 5, doneToday: 0, day: '', total: 0 }, S.pomo); S.results = Object.assign({ date: '', dayBefore: true, onTime: true }, S.results); }
+  });
 
   /* ================= شاشة البداية ================= */
   function startApp() {
@@ -760,6 +663,7 @@
     setTimeout(() => splash.remove(), 600);
     render();
     setupChannel().then(rescheduleAll);
+    if (HM.onStart) HM.onStart();
   }
   let ready = false;
   // نحسب من بداية تحميل الصفحة (مو من لحظة تشغيل السكربت) ونعوّض وقت تشغيل أندرويد، فيطلع "اضغط للمتابعة" بعد ~4 ثواني من فتح التطبيق
@@ -769,5 +673,5 @@
   $('#splash').addEventListener('click', () => { if (ready) startApp(); });
 
   // تحديث ما بعد الرجوع للتطبيق
-  document.addEventListener('visibilitychange', () => { if (!document.hidden && $('#pTime')) pomoTick(); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && HM.onResume) HM.onResume(); });
 })();

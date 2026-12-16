@@ -26,6 +26,11 @@ jobs:
           distribution: temurin
           java-version: 17
 
+      - name: Use the fixed signing key (so every build can be installed over the previous one)
+        run: |
+          mkdir -p ~/.android
+          cp keystore/debug.keystore ~/.android/debug.keystore
+
       - name: Install dependencies
         run: npm install
 
@@ -39,19 +44,39 @@ jobs:
           done
           ls -la www/fonts
 
+      - name: Optional Firebase setup (only when google-services.json exists)
+        run: |
+          mkdir -p www/js
+          if [ -f google-services.json ]; then
+            echo "google-services.json found: enabling Google sign-in and cloud sync"
+            npm install @capacitor-firebase/authentication@^6.0.0 firebase@^10.12.0 --legacy-peer-deps
+            PID=$(jq -r '.project_info.project_id' google-services.json)
+            echo "window.HM_CONFIG={projectId:\"$PID\"};window.HM_NATIVE={google:true};" > www/js/config.js
+            cat www/js/config.js
+          else
+            echo "no google-services.json: building without cloud features"
+          fi
+
       - name: Add Android platform
         run: npx cap add android
 
       - name: Apply icons, splash and theme
         run: |
           RES=android/app/src/main/res
-          # app icons (replace all launcher icons, drop the adaptive-icon XML so ours is used)
-          rm -rf $RES/mipmap-anydpi-v26
+          # app icons: legacy PNGs + a real adaptive icon (dark background layer + artwork layer) so no white frame appears
           for d in mdpi hdpi xhdpi xxhdpi xxxhdpi; do
-            cp icons/mipmap-$d/ic_launcher.png       $RES/mipmap-$d/ic_launcher.png
-            cp icons/mipmap-$d/ic_launcher_round.png $RES/mipmap-$d/ic_launcher_round.png
-            rm -f $RES/mipmap-$d/ic_launcher_foreground.png
+            cp icons/mipmap-$d/ic_launcher.png            $RES/mipmap-$d/ic_launcher.png
+            cp icons/mipmap-$d/ic_launcher_round.png      $RES/mipmap-$d/ic_launcher_round.png
+            cp icons/mipmap-$d/ic_launcher_foreground.png $RES/mipmap-$d/ic_launcher_foreground.png
           done
+          mkdir -p $RES/mipmap-anydpi-v26 $RES/values
+          cp icons/res/mipmap-anydpi-v26/*.xml $RES/mipmap-anydpi-v26/
+          cp icons/res/values/ic_launcher_background.xml $RES/values/ic_launcher_background.xml
+          # Google services (optional)
+          if [ -f google-services.json ]; then
+            cp google-services.json android/app/google-services.json
+            sed -i 's/minSdkVersion = 22/minSdkVersion = 23/' android/variables.gradle
+          fi
           # native launch splash = solid dark color (same background as the in-app splash)
           for f in $(find $RES -name "splash.png"); do cp icons/splash-solid.png "$f"; done
           # status bar / theme colors
